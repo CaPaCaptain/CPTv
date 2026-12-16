@@ -37,8 +37,9 @@ LibreTV Next.js 迁移版：免费在线视频聚合搜索与观看平台。基�
    - `PASSWORD`（**必填**）：站点访问密码
    - `PROXY_SECRET`（**强烈建议**）：随机 32 位字符串，确保 Serverless 多实例间会话一致
    - `COOKIE_SECURE`（可选）：设为 `true`（HTTPS 访问）
+   - `EDGEONE_BLOB_STORE`（可选）：EdgeOne Blob 命名空间名，默认 `cptv-data`（部署到 EdgeOne Pages 后自动启用云同步，无需手动创建命名空间）
    - `DEFAULT_LIVE_SOURCES` / `DEFAULT_SOURCES` / `DEFAULT_SUBSCRIPTIONS`（可选）：预置数据源 JSON
-4. 点击部署等待完成即可访问。
+4. 点击部署等待完成即可访问。登录后订阅源、点播/直播源、偏好设置与观看进度会自动同步到 EdgeOne Blob（亦可在「设置 → 数据 → EdgeOne Blob 云同步」手动上传/恢复）。
 
 ### Docker（推荐）
 

@@ -8,6 +8,7 @@ import { ThemeProvider } from './theme';
 import { GlobalDownloadManager } from './download-manager';
 import { useAppStore, hydrateLiveProbeResults } from '@/lib/store';
 import { api, STATUS_QUERY_KEY } from '@/lib/client-api';
+import { initCloudSync } from '@/lib/cloud-sync';
 import { applyEnvPresets } from '@/lib/subscription-sync';
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -34,7 +35,11 @@ export function Providers({ children }: { children: ReactNode }) {
         // 与 AuthProvider 共用同一 query key，/api/status 全站只发一次
         return queryClient.fetchQuery({ queryKey: STATUS_QUERY_KEY, queryFn: () => api.status() });
       })
-      .then((d) => {
+      .then(async (d) => {
+        // 已登录时先从 EdgeOne Blob 拉取云端快照，再补齐环境变量预置（避免覆盖云端已有配置）
+        if (d?.verified) {
+          await initCloudSync();
+        }
         // 预置数据（DEFAULT_SOURCES / DEFAULT_LIVE_SOURCES / DEFAULT_SUBSCRIPTIONS）
         // 预置订阅要经鉴权接口拉取，首屏这次可能发生在登录之前而 401 静默失败；
         // 登录成功后由 AuthProvider 再调一次 applyEnvPresets 补齐（函数幂等）

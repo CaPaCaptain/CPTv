@@ -105,6 +105,12 @@ db.version(3).stores({
 export const MAX_HISTORY = 100;
 export const MAX_SEARCH_HISTORY = 10;
 
+function notifyDbChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('cptv:db-changed'));
+  }
+}
+
 export async function upsertHistory(entry: Omit<HistoryEntry, 'id'>): Promise<void> {
   const id = `${entry.sourceKey}_${entry.vodId}`;
   const existing = await db.history.get(id);
@@ -123,6 +129,7 @@ export async function upsertHistory(entry: Omit<HistoryEntry, 'id'>): Promise<vo
     const oldest = await db.history.orderBy('timestamp').limit(count - MAX_HISTORY).toArray();
     await db.history.bulkDelete(oldest.map((o) => o.id));
   }
+  notifyDbChanged();
 }
 
 export async function updateHistoryProgress(
@@ -140,15 +147,18 @@ export async function updateHistoryProgress(
     duration,
     timestamp: Date.now(),
   });
+  notifyDbChanged();
 }
 
 export async function removeHistory(sourceKey: string, vodId: string): Promise<void> {
   await db.history.delete(`${sourceKey}_${vodId}`);
+  notifyDbChanged();
 }
 
 export async function clearAllHistory(): Promise<void> {
   // 一并清进度表：否则从历史重新打开时可能取到已清空的旧进度
   await Promise.all([db.history.clear(), db.progress.clear()]);
+  notifyDbChanged();
 }
 
 export function progressKeyOf(sourceKey: string, vodId: string, episodeIndex: number): string {
@@ -163,10 +173,12 @@ export async function saveProgress(sourceKey: string, vodId: string, episodeInde
     duration,
     updatedAt: Date.now(),
   });
+  notifyDbChanged();
 }
 
 export async function clearProgress(sourceKey: string, vodId: string, episodeIndex: number): Promise<void> {
   await db.progress.delete(progressKeyOf(sourceKey, vodId, episodeIndex));
+  notifyDbChanged();
 }
 
 export async function addSearchHistory(text: string): Promise<void> {
@@ -178,20 +190,24 @@ export async function addSearchHistory(text: string): Promise<void> {
     const oldest = await db.searchHistory.orderBy('timestamp').limit(count - MAX_SEARCH_HISTORY).toArray();
     await db.searchHistory.bulkDelete(oldest.map((o) => o.text));
   }
+  notifyDbChanged();
 }
 
 export async function removeSearchHistory(text: string): Promise<void> {
   await db.searchHistory.delete(text);
+  notifyDbChanged();
 }
 
 export async function clearSearchHistory(): Promise<void> {
   await db.searchHistory.clear();
+  notifyDbChanged();
 }
 
 /** 撤销「清空搜索记录」：按原时间戳回填，保持原有顺序 */
 export async function restoreSearchHistory(entries: SearchHistoryEntry[]): Promise<void> {
   if (entries.length === 0) return;
   await db.searchHistory.bulkPut(entries);
+  notifyDbChanged();
 }
 
 // —— 直播测活缓存（TTL 过滤由调用方负责，本层只管存取） ——

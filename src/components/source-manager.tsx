@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Drawer } from './drawer';
 import { ConfirmDialog } from './confirm-dialog';
 import { Dropdown, type DropdownOption } from './dropdown';
@@ -29,6 +29,7 @@ import { PERSIST_KEY } from '@/lib/persist-storage';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useAuth } from './auth';
 import { api } from '@/lib/client-api';
+import { getCloudSyncState, pullCloudSync, pushCloudSync, subscribeCloudSync } from '@/lib/cloud-sync';
 import { AUTO_REFRESH_MAX_FAIL_STREAK, syncSourceSubscription } from '@/lib/subscription-sync';
 import {
   DOUBAN_NAME_MAX_LENGTH,
@@ -145,7 +146,12 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
       {current === 'image' && <ImagePanel />}
       {current === 'home' && <HomePanel />}
       {current === 'subs' && <SourceSubscriptions />}
-      {current === 'io' && <ConfigIoPanel />}
+      {current === 'io' && (
+        <div className="space-y-6">
+          <CloudSyncPanel />
+          <ConfigIoPanel />
+        </div>
+      )}
     </Drawer>
   );
 }
@@ -1337,6 +1343,93 @@ function SourceSubscriptions() {
   );
 }
 
+/** EdgeOne Blob 云同步面板：展示自动同步状态，支持手动上传与强制拉取恢复 */
+function CloudSyncPanel() {
+  const { toast } = useToast();
+  const { verified, openLogin } = useAuth();
+  const syncState = useSyncExternalStore(subscribeCloudSync, getCloudSyncState, getCloudSyncState);
+  const [confirmPull, setConfirmPull] = useState(false);
+
+  const busy = syncState.status === 'syncing';
+
+  const handlePush = async () => {
+    if (verified === false) {
+      openLogin();
+      return;
+    }
+    const ok = await pushCloudSync();
+    if (ok) {
+      toast('已上传到 EdgeOne Blob', 'success');
+    } else if (getCloudSyncState().available === false) {
+      toast('当前环境未检测到 EdgeOne Blob，仅保留本地存储', 'info');
+    } else {
+      toast(getCloudSyncState().error || '上传失败', 'error');
+    }
+  };
+
+  const handlePull = async () => {
+    setConfirmPull(false);
+    if (verified === false) {
+      openLogin();
+      return;
+    }
+    const res = await pullCloudSync({ force: true });
+    if (res === 'applied') {
+      toast('已从 EdgeOne Blob 恢复数据', 'success');
+    } else if (res === 'empty') {
+      toast('云端暂无备份数据', 'info');
+    } else if (res === 'unavailable') {
+      toast('当前环境未检测到 EdgeOne Blob', 'info');
+    } else if (res === 'error') {
+      toast(getCloudSyncState().error || '拉取失败', 'error');
+    }
+  };
+
+  const statusText = (() => {
+    if (syncState.status === 'syncing') return '正在与 EdgeOne Blob 同步…';
+    if (syncState.status === 'unavailable') return '未检测到 EdgeOne Blob 环境（当前仅本地存储）';
+    if (syncState.status === 'error') return `同步失败：${syncState.error || '未知错误'}`;
+    if (syncState.lastSyncedAt) return `已自动同步 · 上次同步 ${formatRelativeTime(syncState.lastSyncedAt)}`;
+    return verified ? '已就绪（修改数据源或观看记录后自动同步）' : '登录后自动启用云同步';
+  })();
+
+  return (
+    <section>
+      <SectionTitle
+        title="EdgeOne Blob 云同步"
+        hint="自动将订阅源、点播/直播源、偏好设置与观看进度同步到 EdgeOne Blob"
+      />
+      <p className="mb-2.5 text-xs text-ink-muted">{statusText}</p>
+      <div className="flex gap-2">
+        <button
+          className="btn-ghost flex-1 text-xs"
+          disabled={busy || syncState.available === false}
+          onClick={() => void handlePush()}
+        >
+          立即上传到云端
+        </button>
+        <button
+          className="btn-ghost flex-1 text-xs"
+          disabled={busy || syncState.available === false}
+          onClick={() => setConfirmPull(true)}
+        >
+          从云端拉取恢复
+        </button>
+      </div>
+
+      <ConfirmDialog
+        open={confirmPull}
+        danger
+        title="从云端拉取并覆盖本机数据？"
+        message="将用 EdgeOne Blob 中保存的最新配置、数据源与观看历史覆盖当前浏览器数据。"
+        confirmLabel="拉取并覆盖"
+        onCancel={() => setConfirmPull(false)}
+        onConfirm={() => void handlePull()}
+      />
+    </section>
+  );
+}
+
 /** 配置导入导出（导出受登录门控；导入前先解析预览再确认，避免误覆盖） */
 function ConfigIoPanel() {
   const { toast } = useToast();
@@ -1376,6 +1469,10 @@ function ConfigIoPanel() {
     if (!pending) return;
     try {
       await importConfig(await pending.file.text());
+      // 若已登录且处于 EdgeOne Blob 环境，先将导入后的配置同步到云端，避免刷新后被旧云端快照覆盖
+      if (verified) {
+        await pushCloudSync().catch(() => {});
+      }
       setPending(null);
       toast('配置导入成功，即将刷新页面', 'success');
       setTimeout(() => window.location.reload(), 1500);
